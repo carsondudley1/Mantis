@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from numbers import Integral
 from pathlib import Path
 
 import numpy as np
@@ -7,7 +8,7 @@ from chronos.chronos2 import Chronos2Model
 
 
 class Mantis2:
-    """Generate 16-week probabilistic forecasts from a Mantis 2 checkpoint."""
+    """Generate probabilistic forecasts for 1 to 16 weeks."""
 
     context_length = 512
     prediction_length = 16
@@ -25,14 +26,24 @@ class Mantis2:
         self.quantiles = tuple(self.model.chronos_config.quantiles)
 
     @torch.inference_mode()
-    def predict(self, time_series):
+    def predict(self, time_series, forecast_horizon=4):
         """Forecast raw weekly values as (targets, quantiles, forecast weeks).
 
         Supply one series as a 1-D array or up to six aligned series as
         rows of a 2-D array, ordered oldest to newest. Use NaN or negative
         values for missing observations. Seasonal features are generated
         from a fixed synthetic start date.
+
+        forecast_horizon is an integer from 1 to 16, defaulting to 4.
+        Returns an array shaped (targets, quantiles, forecast_horizon).
         """
+        if (
+            isinstance(forecast_horizon, bool)
+            or not isinstance(forecast_horizon, Integral)
+            or not 1 <= forecast_horizon <= self.prediction_length
+        ):
+            raise ValueError("forecast_horizon must be an integer from 1 to 16.")
+
         history = np.asarray(time_series, dtype=np.float32)
         if history.ndim == 1:
             history = history[None, :]
@@ -72,4 +83,6 @@ class Mantis2:
             group_ids=torch.zeros(n_targets + 2, dtype=torch.long, device=self.device),
             num_output_patches=1,
         )
-        return torch.sinh(output.quantile_preds[:n_targets]).float().cpu().numpy()
+        return torch.sinh(
+            output.quantile_preds[:n_targets, :, :forecast_horizon]
+        ).float().cpu().numpy()

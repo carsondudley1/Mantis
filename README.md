@@ -13,13 +13,13 @@ Carson Dudley -- University of Michigan
 
 Mantis 2 is a probabilistic forecasting model trained on simulated outbreaks and
 real-world disease surveillance data. It forecasts up to six weekly time series
-jointly, returning 21 quantiles for each of the next 16 weeks.
+jointly, returning 21 quantiles per week. Forecasts default to four weeks, with a configurable horizon from 1 to 16 weeks.
 
 ---
 
 ## Try It
 
-[Run the Colab Tutorial](https://colab.research.google.com/drive/1Epuq-6ZGUM67FOfWHnLGkld4-cb8EDW0?usp=sharing)  
+[Run the Colab Tutorial](https://colab.research.google.com/github/carsondudley1/Mantis/blob/main/mantis_tutorial.ipynb)
 _No installation or coding required._
 
 ---
@@ -38,7 +38,7 @@ Mantis 2 requires Python 3.10 or later.
 
 ```bash
 python -m pip install \
-  "mantis[v2] @ git+https://github.com/carsondudley1/Mantis.git@mantis-v2.0.0"
+  "mantis[v2] @ git+https://github.com/carsondudley1/Mantis.git@main"
 ```
 
 ## Model checkpoint
@@ -66,13 +66,19 @@ model = Mantis2()
 # Predict on example data
 forecast = model.predict(time_series=deaths_ts)
 
-# Mantis 2 will forecast the time series (dimension = 1) with 21 quantiles and for 16 weeks
-print(forecast.shape)  # (1, 21, 16)
+# One time series, 21 quantiles, and the default four-week horizon
+print(forecast.shape)  # (1, 21, 4)
 ```
 
 `deaths_ts` is a sequence of at least eight weekly observations in the original
 units, ordered oldest to newest. Use `NaN` for missing weeks. Mantis 2 generates
 seasonal features internally using a fixed starting phase.
+Set `forecast_horizon` to any integer from 1 to 16:
+
+```python
+forecast = model.predict(time_series=deaths_ts, forecast_horizon=8)
+print(forecast.shape)  # (1, 21, 8)
+```
 
 To forecast several aligned series together, pass one row per series:
 
@@ -119,12 +125,12 @@ NOTICE.txt
 
 ```bibtex
 @misc{mantis2,
-      title={Universal Infectious Disease Forecasting with Mantis 2}, 
+      title={Universal Infectious Disease Forecasting with Mantis 2},
       author={Carson Dudley and Reiden Magdaleno and Yutong Bi and Anthony Valencia and Xiaofeng Liu and Marisa Eisenberg},
       year={2026},
       eprint={2611.16935},
       archivePrefix={arXiv},
       primaryClass={cs.AI},
-      url={https://arxiv.org/abs/2611.16935}, 
+      url={https://arxiv.org/abs/2611.16935},
 }
 ```
