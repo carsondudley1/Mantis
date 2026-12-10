@@ -86,7 +86,7 @@ To forecast several aligned series together, pass one row per series:
 forecast = model.predict(time_series=[deaths_ts, hospitalizations_ts])
 ```
 
-See full usage in mantis_forecasting_demo.ipynb
+See full usage in mantis_tutorial.ipynb
 
 ## Project Structure
 
