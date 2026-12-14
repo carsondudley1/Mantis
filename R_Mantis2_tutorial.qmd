@@ -1,0 +1,261 @@
+---
+title: "Forecasting with Mantis 2 in R"
+subtitle: "A tutorial for the rmantis2 package"
+format:
+  html:
+    toc: true
+    code-fold: false
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+editor:
+  markdown:
+    wrap: 72
+---
+
+## What this covers
+
+[Mantis 2](https://github.com/carsondudley1/Mantis) is a pretrained foundation model for infectious disease forecasting. Given weekly surveillance data, it returns **21 quantiles** for each of the **next 16 weeks**. It can forecast up to **six aligned series at once**, for example deaths and hospitalizations together.
+
+The model itself runs in Python (PyTorch + Chronos-2). The `rmantis2` package calls it from R through `reticulate`, so you work entirely in R and get ordinary data frames back. This document installs everything it needs, so you only need this file and `rmantis2-package.zip`.
+
+This tutorial walks through:
+
+1.  Setup: installing everything from inside this document
+2.  Forecasting a single series
+3.  Forecasting several series jointly
+4.  Plotting forecasts
+5.  Practical notes: missing data
+
+## 1. Setup
+
+Open this `.qmd` in RStudio and click **Render** (or run the chunks in order). The chunks below install and download everything needed. Each step checks whether it is already done, so only the first run is slow.
+
+You need a recent version of R (4.3 or newer is easiest), an internet connection, and about 3 GB of disk space for PyTorch and the model.
+
+### R packages
+
+```{r}
+for (p in c("remotes", "reticulate", "ggplot2")) {
+  if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+}
+if (packageVersion("reticulate") < "1.38") install.packages("reticulate")
+```
+
+### The rmantis2 package
+
+`rmantis2` is installed from the Mantis GitHub repository. If you have a local copy as `rmantis2-package.zip` in the same folder as this `.qmd`, that is used instead.
+
+```{r}
+need_install <- !requireNamespace("rmantis2", quietly = TRUE) ||
+  packageVersion("rmantis2") < "0.2.0"
+
+if (need_install) {
+  if (file.exists("rmantis2-package.zip")) {
+    unzip("rmantis2-package.zip", exdir = "rmantis2-src")
+    remotes::install_local("rmantis2-src/rmantis2", upgrade = "never", force = TRUE)
+  } else {
+    remotes::install_github("carsondudley1/Mantis", subdir = "rmantis2",
+                            upgrade = "never", force = TRUE)
+  }
+}
+library(rmantis2)
+library(ggplot2)
+packageVersion("rmantis2")
+```
+
+### Python, the model weights, and the example data
+
+`mantis2_setup()` creates a Python environment called `mantis2-r` with Mantis 2 and PyTorch. The first time, it can take a while: if no suitable Python is found it builds Python 3.11 from source (15–30 minutes), then installs PyTorch. It is skipped once the environment exists.
+
+```{r}
+if (!nzchar(Sys.getenv("RETICULATE_PYTHON")) &&
+    !reticulate::virtualenv_exists("mantis2-r")) {
+  mantis2_setup()
+}
+
+mantis2_download_weights("models/mantis2")   # ~480 MB, skipped if present
+
+dir.create("data", showWarnings = FALSE)
+for (f in c("covid_deaths.csv", "covid_hospitalizations.csv")) {
+  dest <- file.path("data", f)
+  if (!file.exists(dest)) {
+    download.file(
+      paste0("https://raw.githubusercontent.com/carsondudley1/Mantis/main/data/", f),
+      dest, mode = "wb"
+    )
+  }
+}
+list.files(c("models/mantis2", "data"))
+```
+
+::: callout-note
+**Intel Macs.** PyTorch stopped releasing Intel Mac builds after version
+2.2.2. `mantis2_setup()` detects this and installs compatible versions
+of PyTorch, NumPy and transformers automatically. Forecasts run on the
+CPU and take a few seconds each.
+:::
+
+::: callout-note
+**Using Mantis 1 and Mantis 2 side by side.** Load Mantis 1 with
+`library(rmantis)` and Mantis 2 with `library(rmantis2)`. Each uses its
+own Python environment, and an R session can only use one, so restart R
+when switching between them.
+:::
+
+## 2. Load the model
+
+Loading takes a few seconds. `mantis2_load()` caches the model, so load it once and pass it to every forecast.
+
+```{r}
+model <- mantis2_load("models/mantis2")   # device = "mps" on Apple Silicon, "cuda" on NVIDIA
+```
+
+## 3. Example data
+
+The example data are weekly COVID-19 deaths and hospitalizations for US states, one column per state. We'll use Michigan.
+
+```{r}
+deaths <- read.csv("data/covid_deaths.csv")$mi
+hosp   <- read.csv("data/covid_hospitalizations.csv")$mi
+
+length(deaths)
+head(deaths, 12)
+```
+
+Input rules:
+
+-   Weekly values in their original units (counts, not rates or logs).
+-   Ordered **oldest to newest**.
+-   At least **8 weeks**; only the most recent 512 are used.
+-   `NA` for missing weeks.
+
+## 4. Forecast a single series
+
+Imagine that we are at week 50 and forecast what comes next.
+
+```{r}
+origin <- 20
+fc <- mantis2_forecast(deaths[1:origin], model = model)
+
+dim(fc)
+head(fc)
+```
+
+The result is a long data frame with one row per series × horizon × quantile: 16 horizons × 21 quantiles = 336 rows. The quantile levels are:
+
+```{r}
+unique(fc$quantile)
+```
+
+To pull out the median for the first four weeks, filter on `quantile` and `horizon`:
+
+```{r}
+subset(fc, quantile == 0.5 & horizon <= 4)
+```
+
+## 5. Forecast several series jointly
+
+Pass a named list, data frame, or matrix with series in columns. Themodel forecasts all series together, so each one can draw on the others.
+
+```{r}
+fc_joint <- mantis2_forecast(
+  list(deaths = deaths[1:origin], hosp = hosp[1:origin]),
+  model = model
+)
+table(fc_joint$series)
+```
+
+If you prefer an array, use `tidy = FALSE`. Its dimensions are series × quantile × horizon:
+
+```{r}
+arr <- mantis2_forecast(
+  cbind(deaths = deaths[1:origin], hosp = hosp[1:origin]),
+  model = model, tidy = FALSE
+)
+dim(arr)
+arr["deaths", c("0.1", "0.5", "0.9"), 1:4]
+```
+
+## 6. Plot a forecast
+
+A small helper turns the long output into median and interval columns:
+
+```{r}
+bands <- function(fc, origin, levels = c(0.1, 0.5, 0.9)) {
+  w <- reshape(
+    fc[fc$quantile %in% levels, ],
+    idvar = c("series", "horizon"), timevar = "quantile", direction = "wide"
+  )
+  names(w) <- sub("^value\\.", "q", names(w))
+  w$week <- origin + w$horizon
+  w
+}
+
+plot_forecast <- function(fc, truth, origin, series = "deaths", back = 30) {
+  b <- bands(fc[fc$series == series, ], origin, c(0.05, 0.1, 0.5, 0.9, 0.95))
+  obs <- data.frame(week = seq_along(truth), y = truth)
+  obs <- obs[obs$week >= origin - back & obs$week <= origin + 16, ]
+  ggplot() +
+    geom_ribbon(data = b, 
+                aes(week, ymin = q0.05, ymax = q0.95),
+                fill = "#2f5aa8", 
+                alpha = 0.15) +
+    geom_ribbon(data = b, 
+                aes(week, ymin = q0.1, ymax = q0.9),
+                fill = "#2f5aa8", 
+                alpha = 0.3) +
+    geom_line(data = b, 
+              aes(week,q0.5), 
+              colour = "#2f5aa8", 
+              linewidth= 1) +
+    geom_line(data= obs,
+              aes(week, y), 
+              linewidth = 0.9) +
+    geom_vline(xintercept = origin, linetype = "dashed") +
+    labs(x = "Week", y = NULL,
+         subtitle = "Median, 80% and 90% intervals; black = observed") +
+    theme_minimal()
+}
+
+plot_forecast(fc_joint, deaths, origin) +
+  labs(title = "Michigan weekly COVID-19 deaths, forecast from week 50")
+```
+
+## 7. Forecasts from several dates
+
+Here we forecast from every fourth week and overlay the first 4 weeks of
+each.
+
+```{r}
+origins <- seq(20, length(deaths) - 4, by = 4)
+
+paths <- do.call(rbind, lapply(origins, function(o) {
+  f <- mantis2_forecast(list(deaths = deaths[1:o], hosp = hosp[1:o]),
+                        model = model)
+  b <- bands(f[f$series == "deaths" & f$horizon <= 4, ], o)
+  b$origin <- o
+  b
+}))
+
+ggplot() +
+  geom_ribbon(data = paths, aes(week, ymin = q0.1, ymax = q0.9, group = origin),
+              fill = "#2f5aa8", alpha = 0.25) +
+  geom_line(data = paths, aes(week, q0.5, group = origin),
+            colour = "#2f5aa8", linewidth = 0.8) +
+  geom_line(data = data.frame(week = seq_along(deaths), y = deaths),
+            aes(week, y), linewidth = 0.8) +
+  labs(title = "4-week forecasts from every fourth week",
+       subtitle = "Median and 80% interval", x = "Week", y = "Weekly deaths") +
+  theme_minimal()
+```
+
+## 8. Practical notes
+
+### Missing data and reporting zeros
+
+Use `NA` for weeks with no report. A **zero recorded where data are
+missing** can impact forecasts. In the example data, Arizona reports 0
+deaths in one week between weeks of 600 and 1,000, and forecasts made
+right after it are extreme.
