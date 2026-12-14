@@ -22,6 +22,8 @@ jointly, returning 21 quantiles per week. Forecasts default to four weeks, with 
 [Run the Colab Tutorial](https://colab.research.google.com/github/carsondudley1/Mantis/blob/main/mantis_tutorial.ipynb)
 _No installation or coding required._
 
+See the R tutorial for Mantis 2 here: [R_Mantis2_tutorial.qmd](R_Mantis2_tutorial.qmd)
+
 ---
 
 ## Paper
