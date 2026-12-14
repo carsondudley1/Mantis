@@ -1,0 +1,14 @@
+Package: rmantis2
+Title: R Interface to the Mantis 2 Epidemic Forecasting Model
+Version: 0.1.0
+Authors@R: person("Magdaleno", "Reiden", email = "reiden@umich.edu", role = c("aut", "cre"))
+Description: Provides an R interface to Mantis 2, a pretrained foundation model
+    for probabilistic weekly infectious disease forecasting, using the official
+    weights via Python reticulate. Separate from 'rmantis' (Mantis 1), so both
+    can be installed side by side.
+Depends: R (>= 4.0)
+Imports:
+    reticulate (>= 1.38)
+License: MIT
+Encoding: UTF-8
+LazyData: true
